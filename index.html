@@ -1,0 +1,1032 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Phosphor Front</title>
+<meta name="description" content="Hunt enemy tanks across a green wireframe wasteland">
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: var(--background); color: var(--foreground); font-family: ui-monospace, "JetBrainsMono Nerd Font", monospace; }
+  canvas { display: block; }
+  #hud { position: fixed; inset: 16px 24px auto 24px; display: flex; justify-content: space-between; font-size: 22px; pointer-events: none; color: var(--line); letter-spacing: 2px; }
+  #hud.hurt { color: var(--danger); }
+  #hull i { display: inline-block; width: 22px; height: 12px; margin-left: 6px; border: 2px solid currentColor; border-radius: 2px; }
+  #radar { position: fixed; top: 10px; left: 50%; transform: translateX(-50%); width: 170px; height: 170px; pointer-events: none; }
+  #reticle { position: fixed; left: 50%; top: 50%; width: 220px; height: 140px; transform: translate(-50%, -50%); pointer-events: none; stroke: var(--line); fill: none; stroke-width: 2; }
+  #reticle .lockmark { display: none; }
+  #reticle.lock { stroke: var(--bright); filter: drop-shadow(0 0 4px var(--bright)); }
+  #reticle.lock .lockmark { display: inline; }
+  #reticle text { fill: var(--bright); stroke: none; font: 12px ui-monospace, monospace; letter-spacing: 3px; }
+  #hood { position: fixed; left: 0; bottom: 0; width: 100%; height: 22vh; pointer-events: none; stroke: var(--dimline); fill: none; stroke-width: 2; }
+  #status { position: fixed; left: 0; right: 0; bottom: 6vh; text-align: center; font-size: 20px; letter-spacing: 3px; color: var(--line); pointer-events: none; }
+  #status.near { color: var(--danger); animation: blink 0.4s steps(2) infinite; }
+  @keyframes blink { 50% { opacity: 0.35; } }
+  #msg { position: fixed; left: 0; right: 0; top: 30%; text-align: center; font-size: 34px; letter-spacing: 6px; color: var(--bright); pointer-events: none; text-shadow: 0 0 12px var(--line); }
+  #crack { position: fixed; inset: 0; width: 100%; height: 100%; pointer-events: none; stroke: var(--foreground); stroke-width: 1.6; fill: none; opacity: 0; }
+  #flash { position: fixed; inset: 0; pointer-events: none; background: var(--line); opacity: 0; }
+  #scan { position: fixed; inset: 0; pointer-events: none; background: repeating-linear-gradient(transparent 0 2px, color-mix(in srgb, var(--background) 22%, transparent) 2px 4px); }
+  .screen { position: fixed; inset: 0; display: none; place-items: center; text-align: center; pointer-events: none; background: color-mix(in srgb, var(--background) 45%, transparent); }
+  .screen.show { display: grid; }
+  .screen > div { padding: 28px 44px; border-radius: 14px; background: color-mix(in srgb, var(--background) 88%, transparent); border: 1px solid color-mix(in srgb, var(--line) 40%, transparent); }
+  .screen button, .screen [data-click] { pointer-events: auto; }
+  .screen h1 { margin: 0 0 16px; font-size: 64px; letter-spacing: 6px; color: var(--line); text-shadow: 0 0 14px color-mix(in srgb, var(--line) 60%, transparent); }
+  .screen p { margin: 8px 0; font-size: 18px; }
+  .key { color: var(--bright); }
+  .dim { color: color-mix(in srgb, var(--foreground) 55%, var(--background)); }
+  #help table { margin: 12px auto; border-spacing: 20px 6px; font-size: 18px; text-align: left; }
+</style>
+<!-- three.js 0.180 and its bloom passes, as one global THREE. Game Vibes keeps
+     three.min.js beside the games, since a page opened from a file can load a
+     script next to it but not a module. -->
+<script src="../three.min.js"></script>
+</head>
+<body>
+<svg id="hood" viewBox="0 0 1000 200" preserveAspectRatio="none"><path d="M0 200 L120 60 L380 30 L620 30 L880 60 L1000 200 M380 30 L360 200 M620 30 L640 200 M120 60 L60 200 M880 60 L940 200"/></svg>
+<svg id="reticle" viewBox="-110 -70 220 140">
+  <path d="M-70 -40 L-90 -40 L-90 40 L-70 40 M70 -40 L90 -40 L90 40 L70 40 M-50 0 L-12 0 M12 0 L50 0 M0 -30 L0 -10 M0 10 L0 30 M-4 -48 L4 -48 M-4 48 L4 48"/>
+  <path class="lockmark" d="M-26 -18 L-18 -26 M26 -18 L18 -26 M-26 18 L-18 26 M26 18 L18 26"/>
+  <text class="lockmark" x="0" y="64" text-anchor="middle">LOCK</text>
+</svg>
+<div id="status"></div>
+<div id="msg"></div>
+<svg id="crack"></svg>
+<div id="flash"></div>
+<div id="scan"></div>
+<canvas id="radar" width="340" height="340"></canvas>
+<div id="hud"><span><span id="score">0</span> &nbsp;<span class="dim">BEST <span id="best">—</span></span></span><span><span class="dim">WAVE</span> <span id="wave">1</span> &nbsp; <span class="dim">HULL</span><span id="hull"></span></span></div>
+
+<div id="title" class="screen show"><div>
+  <h1>PHOSPHOR FRONT</h1>
+  <p>Hunt the enemy armour on the radar before it lines up a shot on you.</p>
+  <p><span class="key">W</span> <span class="key">S</span> drive · <span class="key">A</span> <span class="key">D</span> turn · <span class="key">Space</span> fire</p>
+  <p class="dim">Press Space to roll out · ? for all controls</p>
+</div></div>
+
+<div id="paused" class="screen"><div>
+  <h1>PAUSED</h1>
+  <p>Press <span class="key">Esc</span> to resume</p>
+  <p class="leave">Press <span class="key">Q</span> to go back to Game Vibes</p>
+</div></div>
+
+<div id="over" class="screen"><div>
+  <h1 id="over-title">GAME OVER</h1>
+  <p id="over-detail"></p>
+  <p id="over-best" class="key"></p>
+  <p>Press <span class="key">Space</span> to play again</p>
+</div></div>
+
+<div id="help" class="screen"><div>
+  <h1>CONTROLS</h1>
+  <table>
+    <tr><td class="key">W S / ↑ ↓</td><td>Drive forward, reverse</td></tr>
+    <tr><td class="key">A D / ← →</td><td>Turn the tank</td></tr>
+    <tr><td class="key">Space / click</td><td>Fire, start, play again</td></tr>
+    <tr><td class="key">Esc / P</td><td>Pause, resume, back to all games</td></tr>
+    <tr><td class="key">M</td><td>Sound on or off</td></tr>
+    <tr><td class="key">?</td><td>This help</td></tr>
+  </table>
+  <p class="dim">Radar: blips are tanks, red ones are seekers that ram you.</p>
+  <p class="dim">Shells take time to fly — keep moving. Obstacles block shots both ways.</p>
+  <p class="dim">Press any key to close</p>
+</div></div>
+
+<script type="module">
+
+// =============================================================================
+// SETTINGS — change these.
+// NAME namespaces saved data. PALETTE is the desktop's theme, which Game Vibes hands the game
+// as it opens; the colours written here only stand in without one, so leave them and take
+// every colour in the game from PALETTE.
+// =============================================================================
+const NAME = 'phosphor-front';
+const PALETTE = themed({
+  mode: 'dark',
+  background: '#1a1b26', foreground: '#a9b1d6', accent: '#7aa2f7', muted: '#414868',
+  red: '#f7768e', green: '#9ece6a', yellow: '#e0af68', blue: '#7aa2f7', magenta: '#ad8ee6', cyan: '#449dab', orange: '#eb927b',
+});
+const BEST_IS = 'higher';                 // 'lower' for times and move counts: then only a won round can set it
+const formatScore = value => Math.floor(value).toLocaleString();
+const KEY_REPEAT = false;                 // true: a held move key repeats, for cursors on boards and cards
+
+// =============================================================================
+// THE FRAME, PART ONE: what the game builds on. Keep it; change only ACTIONS, the camera,
+// the lights and the fog. The game may use: renderer, scene, camera, sun, fitCamera, saved,
+// FIXED_SEED, random, isHeld, wasPressed, pointer, wasClicked, pick, pickPlane, sound, noise,
+// score, best, state, shake, $. Names starting with _ are the frame's alone.
+// =============================================================================
+
+// omarchy-games-vibes-launch opens the game as index.html#palette=<the current theme as JSON>, and
+// `omarchy agent look page --theme` does the same for another theme. #seed=1 replays the same round.
+function launchParam(name) {
+  return new URLSearchParams(location.hash.slice(1)).get(name);
+}
+
+function themed(fallback) {
+  let current = {};
+  try { current = JSON.parse(launchParam('palette') ?? '{}'); } catch {}
+  const palette = { ...fallback };
+  for (const key of Object.keys(fallback)) {
+    const value = current[key];
+    if (key === 'mode' ? value === 'light' || value === 'dark' : /^#[0-9a-f]{6}$/i.test(value ?? '')) palette[key] = value;
+  }
+  return palette;
+}
+
+for (const [key, value] of Object.entries(PALETTE)) document.documentElement.style.setProperty(`--${key}`, value);
+
+// Saved data. Storage can fail or hold junk; the game must still run.
+const saved = {
+  get(key, fallback) { try { const v = JSON.parse(localStorage.getItem(`omarchy-game:${NAME}:${key}`)); return v ?? fallback; } catch { return fallback; } },
+  set(key, value) { try { localStorage.setItem(`omarchy-game:${NAME}:${key}`, JSON.stringify(value)); } catch {} },
+  remove(key) { try { localStorage.removeItem(`omarchy-game:${NAME}:${key}`); } catch {} },
+};
+
+// Seeded randomness, so #seed=1 plays the same round on every run.
+const FIXED_SEED = launchParam('seed') !== null;
+let _seed = Number(launchParam('seed') ?? Date.now()) >>> 0;
+function random() {
+  _seed = (_seed + 0x6d2b79f5) >>> 0;
+  let t = Math.imul(_seed ^ (_seed >>> 15), _seed | 1);
+  t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+  return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+}
+
+// Without WebGL nothing can draw, so say so in the window rather than show a title screen that never starts.
+let renderer;
+try {
+  renderer = new THREE.WebGLRenderer({ antialias: true });
+} catch (error) {
+  for (const screen of document.querySelectorAll('.screen, #hud')) screen.remove();
+  document.body.insertAdjacentHTML('beforeend', '<div class="screen show"><div><h1>NO 3D</h1><p>This game needs WebGL, and the browser could not start it on this computer.</p><p class="dim"></p></div></div>');
+  document.querySelector('.screen .dim').textContent = error.message;
+  throw error;
+}
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.setSize(innerWidth, innerHeight);
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+document.body.prepend(renderer.domElement);
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(PALETTE.background);
+scene.fog = new THREE.Fog(PALETTE.background, 30, 70);
+
+const camera = new THREE.PerspectiveCamera(50, innerWidth / innerHeight, 0.1, 200);
+
+// Lit this way, a MeshStandardMaterial shows close to its PALETTE colour in dark and light themes alike.
+const _light = PALETTE.mode === 'light';
+scene.add(new THREE.HemisphereLight('#ffffff', PALETTE.background, _light ? 0.7 : 0.9));
+const sun = new THREE.DirectionalLight('#ffffff', _light ? 1.2 : 1.5);
+sun.position.set(6, 15, 8);
+sun.castShadow = true;
+sun.shadow.mapSize.set(1024, 1024);
+Object.assign(sun.shadow.camera, { left: -20, right: 20, top: 20, bottom: -20, near: 1, far: 50 });
+scene.add(sun);
+
+// Aim the camera down at a width × depth area around target, tilted from the horizontal, and back it
+// off until all four corners of the area are inside the window with a margin. Call it from resized().
+function fitCamera(width, depth, { tilt = 0.9, target = [0, 0, 0], margin = 0.9 } = {}) {
+  const corners = [[-1, -1], [1, -1], [-1, 1], [1, 1]].map(([x, z]) => new THREE.Vector3(target[0] + x * width / 2, target[1], target[2] + z * depth / 2));
+  const place = distance => {
+    camera.position.set(target[0], target[1] + distance * Math.sin(tilt), target[2] + distance * Math.cos(tilt));
+    camera.lookAt(...target);
+    camera.updateMatrixWorld();
+  };
+  const fits = () => corners.every(corner => {
+    if (corner.clone().applyMatrix4(camera.matrixWorldInverse).z >= 0) return false;   // behind the camera
+    const p = corner.clone().project(camera);
+    return Math.abs(p.x) <= margin && Math.abs(p.y) <= margin;
+  });
+  let near = 0.5, far = 1000;
+  for (let i = 0; i < 40; i++) {
+    const distance = (near + far) / 2;
+    place(distance);
+    if (fits()) far = distance; else near = distance;
+  }
+  place(far);
+}
+
+addEventListener('resize', () => {
+  camera.aspect = innerWidth / innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(innerWidth, innerHeight);
+  if (typeof resized === 'function') resized();
+});
+
+// Keys. isHeld() is what is down now. wasPressed() is what went down since it was last asked: once per
+// frame for the screens, and once per simulation step inside update(), so a press is never lost or doubled.
+const ACTIONS = {
+  left: ['ArrowLeft', 'KeyA'], right: ['ArrowRight', 'KeyD'], up: ['ArrowUp', 'KeyW'], down: ['ArrowDown', 'KeyS'],
+  action: ['Space', 'Enter'], pause: ['Escape', 'KeyP'], leave: ['KeyQ'], mute: ['KeyM'], help: ['Slash'],
+};
+const _held = new Set(), _pressed = new Set(), _stepPressed = new Set();
+let _inStep = false;
+const isHeld = action => ACTIONS[action].some(code => _held.has(code));
+const wasPressed = action => ACTIONS[action].some(code => (_inStep ? _stepPressed : _pressed).has(code));
+addEventListener('keydown', event => {
+  if (Object.values(ACTIONS).flat().includes(event.code)) event.preventDefault();
+  const moving = ['left', 'right', 'up', 'down'].some(action => ACTIONS[action].includes(event.code));
+  if (!event.repeat || (KEY_REPEAT && moving)) { _pressed.add(event.code); _stepPressed.add(event.code); }
+  _held.add(event.code);
+  _unlockSound();
+});
+addEventListener('keyup', event => _held.delete(event.code));
+addEventListener('blur', () => _held.clear());
+
+// The mouse, for games that want it. pointer.x/y run -1..1 across the window; wasClicked(button) works
+// like wasPressed (0 left, 1 middle, 2 right); pick(objects) is the nearest hit under the pointer, or null.
+const pointer = new THREE.Vector2(), _clicks = new Set(), _stepClicks = new Set(), _raycaster = new THREE.Raycaster();
+const wasClicked = (button = 0) => (_inStep ? _stepClicks : _clicks).has(button);
+renderer.domElement.addEventListener('pointermove', event => pointer.set(event.clientX / innerWidth * 2 - 1, -(event.clientY / innerHeight) * 2 + 1));
+renderer.domElement.addEventListener('pointerdown', event => { _clicks.add(event.button); _stepClicks.add(event.button); _unlockSound(); });
+renderer.domElement.addEventListener('contextmenu', event => event.preventDefault());
+document.addEventListener('mousedown', event => { if (event.target.closest('button')) event.preventDefault(); });  // a clicked button must not keep focus for Space
+function pick(objects) {
+  _raycaster.setFromCamera(pointer, camera);
+  return _raycaster.intersectObjects(objects, true)[0] ?? null;
+}
+function pickPlane(y = 0) {
+  _raycaster.setFromCamera(pointer, camera);
+  return _raycaster.ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 1, 0), -y), new THREE.Vector3());
+}
+
+// Sound, synthesized so the game stays one file. Browsers allow it only after a key press or click.
+let _audio = null, _muted = saved.get('muted', false);
+function _unlockSound() {
+  try { _audio ??= new AudioContext(); _audio.resume(); } catch {}
+}
+function sound(freq = 440, seconds = 0.1, type = 'square', slideTo = freq, volume = 0.15) {
+  if (_muted || _audio?.state !== 'running') return;
+  const t = _audio.currentTime, osc = _audio.createOscillator(), gain = _audio.createGain();
+  osc.type = type;
+  osc.frequency.setValueAtTime(freq, t);
+  osc.frequency.exponentialRampToValueAtTime(Math.max(1, slideTo), t + seconds);
+  gain.gain.setValueAtTime(volume, t);
+  gain.gain.exponentialRampToValueAtTime(0.0001, t + seconds);
+  osc.connect(gain).connect(_audio.destination);
+  osc.start(t);
+  osc.stop(t + seconds);
+}
+// Noise for knocks, thuds, explosions and mechanical clicks: lower `tone` sounds duller.
+function noise(seconds = 0.15, volume = 0.2, tone = 2000) {
+  if (_muted || _audio?.state !== 'running') return;
+  const t = _audio.currentTime, buffer = _audio.createBuffer(1, Math.ceil(_audio.sampleRate * seconds), _audio.sampleRate);
+  const data = buffer.getChannelData(0);
+  for (let i = 0; i < data.length; i++) data[i] = Math.random() * 2 - 1;
+  const source = _audio.createBufferSource(), filter = _audio.createBiquadFilter(), gain = _audio.createGain();
+  source.buffer = buffer;
+  filter.type = 'lowpass';
+  filter.frequency.value = tone;
+  gain.gain.setValueAtTime(volume, t);
+  gain.gain.exponentialRampToValueAtTime(0.0001, t + seconds);
+  source.connect(filter).connect(gain).connect(_audio.destination);
+  source.start(t);
+}
+
+const $ = id => document.getElementById(id);
+let state = 'title', score = 0, best = saved.get('best', null), shake = 0;
+let _helpFrom = 'title';
+
+// =============================================================================
+// THE GAME — replace this whole section with your game, keeping its shape:
+//   build()            once, at load: meshes, materials, lights, anything reused
+//   reset()            before every round: put everything back to the start
+//   update(dt)         every fixed step while playing: input, movement, rules
+//   draw(dt, alpha)    optional, every frame in every state: animation and effects that change no rules
+//   resized()          optional, at load and when the window changes: fit the camera
+//   screenInput(code)  optional, keys on the title and end screens; return true to keep a key from starting
+//   score              what the HUD shows; set it as the game goes
+//   random()           use instead of Math.random(), so #seed=1 plays the same round every time
+//   endRound(won, { title, detail })   call when the round is lost (false) or won (true)
+// =============================================================================
+// The battlefield wraps around: everything is drawn at its nearest copy around the player, so it never ends.
+const W = 480, HALF = W / 2;
+const wrap = v => ((v + HALF) % W + W) % W - HALF;
+const angleDiff = (a, b) => Math.atan2(Math.sin(a - b), Math.cos(a - b));
+const damp = THREE.MathUtils.damp, clamp = THREE.MathUtils.clamp;
+
+const DARK = PALETTE.mode === 'dark';
+const col = c => new THREE.Color(c);
+const BG = col(PALETTE.background), INK = col(DARK ? '#ffffff' : '#000000');
+const GREEN = col(PALETTE.green); if (!DARK) GREEN.lerp(col('#000000'), 0.3);
+const BRIGHT = GREEN.clone().lerp(INK, DARK ? 0.2 : 0.25);
+const DIM = GREEN.clone().lerp(BG, 0.5);
+const FAINT = GREEN.clone().lerp(BG, 0.7);
+const DANGER = col(PALETTE.red).lerp(INK, 0.15);
+const SHOT = col(PALETTE.yellow); if (!DARK) SHOT.lerp(col('#000000'), 0.25);
+for (const [k, c] of [['line', GREEN], ['bright', BRIGHT], ['dimline', DIM], ['danger', DANGER]]) document.documentElement.style.setProperty(`--${k}`, '#' + c.getHexString());
+
+const TYPES = {
+  tank:   { speed: 7,   turn: 0.9, hp: 1, fire: 4.6, r: 2.9, points: 1000, scale: 1.35 },
+  raider: { speed: 15,  turn: 1.7, hp: 1, fire: 3.6, r: 2.7, points: 2000, scale: 1.3 },
+  heavy:  { speed: 4.5, turn: 0.6, hp: 3, fire: 3.4, r: 3.8, points: 3000, scale: 1.45 },
+  seeker: { speed: 21,  turn: 2.4, hp: 1, fire: 0,   r: 2.3, points: 1500, scale: 1.2 },
+};
+const SHELL_SPEED = 115, ENEMY_SHELL_SPEED = 52, RADAR_RANGE = 160;
+
+let p, enemies = [], obstacles = [], shells = [], shards = [], rings = [];
+let fillMat, obstLine, enemyLine, dangerLine, shotLine, enemyShotLine, sparkLine;
+const MODELS = {};
+let shardGeos = [], pebbles, pebbleX, pebbleZ, mountains, planet, composer = null;
+let time = 0, wave = 0, waveBreak = 0, queue = [], spawnTimer = 0, kills = 0, lives = 3, nextLife = 30000;
+let recoil = 0, flashT = 0, crackT = 0, msgT = 0, deathT = 0, sweep = 0;
+const radar = $('radar'), rctx = radar.getContext('2d');
+
+function frustum(bw, bl, tw, tl, y0, y1, tz = 0) {
+  const v = [-bw, y0, -bl, bw, y0, -bl, bw, y0, bl, -bw, y0, bl,
+             -tw, y1, -tl + tz, tw, y1, -tl + tz, tw, y1, tl + tz, -tw, y1, tl + tz];
+  const idx = [];
+  for (const [a, b, c, d] of [[0, 1, 2, 3], [4, 5, 6, 7], [0, 1, 5, 4], [1, 2, 6, 5], [2, 3, 7, 6], [3, 0, 4, 7]]) idx.push(a, b, c, a, c, d);
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(v, 3));
+  g.setIndex(idx);
+  return g;
+}
+const part = (geometry, x = 0, y = 0, z = 0, spin = false) => ({ geometry, edges: new THREE.EdgesGeometry(geometry, 1), x, y, z, spin });
+const box = (w, h, d) => new THREE.BoxGeometry(w, h, d);
+
+function makeModel(parts, lineMat) {
+  const group = new THREE.Group(), spinner = new THREE.Group();
+  group.add(spinner);
+  for (const pt of parts) {
+    const fill = new THREE.Mesh(pt.geometry, fillMat), lines = new THREE.LineSegments(pt.edges, lineMat);
+    fill.position.set(pt.x, pt.y, pt.z);
+    lines.position.copy(fill.position);
+    (pt.spin ? spinner : group).add(fill, lines);
+  }
+  group.userData.spinner = spinner;
+  return group;
+}
+
+function build() {
+  camera.fov = 62; camera.far = 700; camera.rotation.order = 'YXZ';
+  camera.updateProjectionMatrix();
+  scene.fog.near = 80; scene.fog.far = 215;
+
+  fillMat = new THREE.MeshBasicMaterial({ color: PALETTE.background, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 });
+  obstLine = new THREE.LineBasicMaterial({ color: GREEN });
+  enemyLine = new THREE.LineBasicMaterial({ color: BRIGHT });
+  dangerLine = new THREE.LineBasicMaterial({ color: DANGER });
+  shotLine = new THREE.LineBasicMaterial({ color: SHOT });
+  enemyShotLine = new THREE.LineBasicMaterial({ color: DANGER });
+  sparkLine = new THREE.LineBasicMaterial({ color: SHOT });
+
+  MODELS.tank = [
+    part(frustum(1.0, 1.7, 1.15, 2.1, 0, 0.75)),
+    part(frustum(0.95, 1.7, 0.7, 1.2, 0.75, 1.3, 0.25)),
+    part(frustum(0.55, 0.6, 0.38, 0.4, 1.3, 1.85, 0.35)),
+    part(box(0.16, 0.16, 2.0), 0, 1.58, -0.9),
+  ];
+  MODELS.raider = [
+    part(frustum(0.95, 2.0, 0.25, 0.9, 0, 0.8, 0.9)),
+    part(frustum(0.04, 0.5, 0.04, 0.25, 0.8, 1.5, 0.35), 0.45, 0, 0.6),
+    part(frustum(0.04, 0.5, 0.04, 0.25, 0.8, 1.5, 0.35), -0.45, 0, 0.6),
+    part(box(0.12, 0.12, 1.4), 0, 0.45, -2.3),
+  ];
+  const dish = frustum(0.45, 0.12, 0.6, 0.18, -0.15, 0.15);
+  MODELS.heavy = [
+    part(frustum(1.3, 2.2, 1.5, 2.6, 0, 0.9)),
+    part(frustum(1.25, 2.2, 0.95, 1.6, 0.9, 1.6, 0.3)),
+    part(frustum(0.8, 0.9, 0.55, 0.6, 1.6, 2.3, 0.4)),
+    part(box(0.16, 0.16, 2.6), 0.3, 1.95, -1.3),
+    part(box(0.16, 0.16, 2.6), -0.3, 1.95, -1.3),
+    part(box(0.06, 0.9, 0.06), 0.55, 2.7, 0.8),
+    part(dish, 0, 0, 0, true),
+  ];
+  const body = new THREE.OctahedronGeometry(1, 0); body.scale(0.7, 0.5, 2.0);
+  MODELS.seeker = [
+    part(body, 0, 0, 0, true),
+    part(box(2.4, 0.04, 0.5), 0, 0, 1.3, true),
+    part(box(0.04, 1.5, 0.5), 0, 0, 1.3, true),
+  ];
+
+  // Obstacles: pyramids, cubes and tall blocks, sized and turned in reset().
+  const pyr = new THREE.ConeGeometry(1, 1, 4, 1); pyr.rotateY(Math.PI / 4); pyr.translate(0, 0.5, 0);
+  const cube = box(1, 1, 1); cube.translate(0, 0.5, 0);
+  const geos = { pyramid: [pyr, new THREE.EdgesGeometry(pyr, 1)], cube: [cube, new THREE.EdgesGeometry(cube, 1)] };
+  for (let i = 0; i < 72; i++) {
+    const kind = i % 20 < 9 ? 'pyramid' : i % 20 < 16 ? 'cube' : 'tower';
+    const [g, e] = geos[kind === 'pyramid' ? 'pyramid' : 'cube'];
+    const group = new THREE.Group();
+    group.add(new THREE.Mesh(g, fillMat), new THREE.LineSegments(e, obstLine));
+    scene.add(group);
+    obstacles.push({ kind, mesh: group, x: 0, z: 0, r: 1 });
+  }
+
+  // Shells and debris, pooled.
+  const shellGeo = new THREE.OctahedronGeometry(1, 0); shellGeo.scale(0.22, 0.22, 1.1);
+  const shellEdges = new THREE.EdgesGeometry(shellGeo);
+  for (let i = 0; i < 20; i++) {
+    const mesh = new THREE.LineSegments(shellEdges, shotLine);
+    mesh.visible = false; scene.add(mesh);
+    shells.push({ active: false, mesh });
+  }
+  for (let i = 0; i < 5; i++) {
+    const pts = [];
+    for (let k = 0; k < 3; k++) { const a = k / 3 * Math.PI * 2 + random() * 0.8; pts.push(new THREE.Vector3(Math.cos(a) * (0.5 + random()), Math.sin(a) * (0.5 + random()), (random() - 0.5) * 0.6)); }
+    const g = new THREE.BufferGeometry().setFromPoints([pts[0], pts[1], pts[1], pts[2], pts[2], pts[0]]);
+    shardGeos.push(g);
+  }
+  for (let i = 0; i < 120; i++) {
+    const mesh = new THREE.LineSegments(shardGeos[i % shardGeos.length], enemyLine);
+    mesh.visible = false; scene.add(mesh);
+    shards.push({ active: false, mesh });
+  }
+  const circle = [];
+  for (let i = 0; i < 40; i++) { const a = i / 40 * Math.PI * 2; circle.push(new THREE.Vector3(Math.cos(a), 0, Math.sin(a))); }
+  const ringGeo = new THREE.BufferGeometry().setFromPoints(circle);
+  for (let i = 0; i < 6; i++) {
+    const mesh = new THREE.LineLoop(ringGeo, new THREE.LineBasicMaterial({ color: BRIGHT, transparent: true }));
+    mesh.visible = false; scene.add(mesh);
+    rings.push({ active: false, mesh });
+  }
+
+  // Barren ground: scattered specks that slide past as you drive.
+  const N = 700;
+  pebbleX = new Float32Array(N); pebbleZ = new Float32Array(N);
+  for (let i = 0; i < N; i++) { pebbleX[i] = (random() * 2 - 1) * HALF; pebbleZ[i] = (random() * 2 - 1) * HALF; }
+  const pg = new THREE.BufferGeometry();
+  pg.setAttribute('position', new THREE.BufferAttribute(new Float32Array(N * 3), 3));
+  pebbles = new THREE.Points(pg, new THREE.PointsMaterial({ color: DIM, size: 0.3 }));
+  pebbles.frustumCulled = false;
+  scene.add(pebbles);
+
+  // A jagged ridge all the way round the horizon, and a ringed moon hanging over it.
+  const ridgePts = [], RN = 90;
+  let prev = null, first = null;
+  for (let i = 0; i <= RN; i++) {
+    const a = i / RN * Math.PI * 2;
+    const peak = i % 2 === 1, big = peak && random() < 0.2;
+    const y = i === RN ? first.y : peak ? (big ? 45 + random() * 30 : 14 + random() * 22) : 2 + random() * 8;
+    const pt = new THREE.Vector3(Math.cos(a) * 520, y, Math.sin(a) * 520);
+    if (prev) ridgePts.push(prev, pt);
+    if (big) { ridgePts.push(pt, new THREE.Vector3(Math.cos(a + 0.012) * 520, y * 0.35, Math.sin(a + 0.012) * 520)); }
+    prev = pt; first ??= pt;
+  }
+  mountains = new THREE.LineSegments(new THREE.BufferGeometry().setFromPoints(ridgePts), new THREE.LineBasicMaterial({ color: DIM, fog: false }));
+  scene.add(mountains);
+  planet = new THREE.Group();
+  planet.add(new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.IcosahedronGeometry(38, 1)), new THREE.LineBasicMaterial({ color: FAINT, fog: false })));
+  const ringPts = [];
+  for (let i = 0; i < 64; i++) { const a = i / 64 * Math.PI * 2; ringPts.push(new THREE.Vector3(Math.cos(a) * 68, 0, Math.sin(a) * 68)); }
+  const pring = new THREE.LineLoop(new THREE.BufferGeometry().setFromPoints(ringPts), new THREE.LineBasicMaterial({ color: DIM, fog: false }));
+  pring.rotation.set(0.35, 0, 0.25);
+  planet.add(pring);
+  scene.add(planet);
+
+  if (DARK) {
+    composer = new THREE.EffectComposer(renderer);
+    composer.addPass(new THREE.RenderPass(scene, camera));
+    composer.addPass(new THREE.UnrealBloomPass(new THREE.Vector2(innerWidth, innerHeight), 0.85, 0.35, 0.05));
+    composer.addPass(new THREE.OutputPass());
+  }
+}
+
+function resized() {
+  composer?.setSize(innerWidth, innerHeight);
+}
+
+function blockedByObstacle(x, z, r) {
+  for (const o of obstacles) {
+    const dx = wrap(o.x - x), dz = wrap(o.z - z), rr = o.r + r;
+    if (dx * dx + dz * dz < rr * rr) return o;
+  }
+  return null;
+}
+function blocked(x, z, r, self) {
+  if (blockedByObstacle(x, z, r)) return true;
+  for (const e of enemies) {
+    if (e === self || e.type === 'seeker') continue;
+    const dx = wrap(e.x - x), dz = wrap(e.z - z), rr = e.def.r * 0.8 + r;
+    if (dx * dx + dz * dz < rr * rr) return true;
+  }
+  if (self !== p) {
+    const dx = wrap(p.x - x), dz = wrap(p.z - z), rr = 1.8 + r;
+    if (dx * dx + dz * dz < rr * rr) return true;
+  }
+  return false;
+}
+// Is the straight line from a to b clear of every obstacle?
+function los(ax, az, bx, bz) {
+  const vx = wrap(bx - ax), vz = wrap(bz - az), len2 = vx * vx + vz * vz;
+  for (const o of obstacles) {
+    const ox = wrap(o.x - ax), oz = wrap(o.z - az);
+    const t = clamp((ox * vx + oz * vz) / len2, 0, 1);
+    const cx = ox - vx * t, cz = oz - vz * t;
+    if (cx * cx + cz * cz < o.r * o.r) return false;
+  }
+  return true;
+}
+// Where (x, z) sits from the player's seat: metres ahead and to the right.
+function relative(x, z) {
+  const dx = wrap(x - p.x), dz = wrap(z - p.z), s = Math.sin(p.h), c = Math.cos(p.h);
+  return { fwd: -dx * s - dz * c, right: dx * c - dz * s, dist: Math.hypot(dx, dz) };
+}
+
+function reset() {
+  for (const e of enemies) scene.remove(e.mesh);
+  enemies = [];
+  for (const s of shells) { s.active = false; s.mesh.visible = false; }
+  for (const s of shards) { s.active = false; s.mesh.visible = false; }
+  for (const r of rings) { r.active = false; r.mesh.visible = false; }
+  p = { x: 0, z: 0, h: 0, speed: 0, turnVel: 0, vx: 0, vz: 0, reload: 0, invuln: 0, bumped: false };
+  const placed = [];
+  for (const o of obstacles) {
+    let s, h;
+    if (o.kind === 'pyramid') { s = 5 + random() * 4; h = 5 + random() * 6; o.r = s * 0.82; }
+    else if (o.kind === 'cube') { s = 4 + random() * 3.5; h = s; o.r = s * 0.66; }
+    else { s = 3 + random() * 1.5; h = 11 + random() * 7; o.r = s * 0.66; }
+    for (let tries = 0; tries < 60; tries++) {
+      o.x = (random() * 2 - 1) * HALF; o.z = (random() * 2 - 1) * HALF;
+      if (Math.hypot(o.x, o.z) < 28) continue;
+      if (placed.every(q => Math.hypot(wrap(q.x - o.x), wrap(q.z - o.z)) > q.r + o.r + 9)) break;
+    }
+    placed.push(o);
+    o.mesh.scale.set(s, h, s);
+    o.mesh.rotation.y = random() * Math.PI;
+  }
+  score = 0; wave = 0; waveBreak = 1.2; queue = []; spawnTimer = 0; kills = 0; lives = 3; nextLife = 30000;
+  recoil = 0; flashT = 0; crackT = 0; msgT = 0; deathT = 0;
+  $('crack').innerHTML = '';
+}
+
+function message(text, seconds = 2.5) { $('msg').textContent = text; msgT = seconds; }
+
+function spawnShell(x, z, vx, vz, owner, life) {
+  const s = shells.find(s => !s.active);
+  if (!s) return;
+  Object.assign(s, { active: true, x, z, vx, vz, owner, life });
+  s.mesh.material = owner === 'player' ? shotLine : enemyShotLine;
+  s.mesh.visible = true;
+  s.mesh.rotation.set(0, Math.atan2(-vx, -vz), 0);
+}
+
+function fire() {
+  const fx = -Math.sin(p.h), fz = -Math.cos(p.h);
+  spawnShell(p.x + fx * 2.5, p.z + fz * 2.5, fx * SHELL_SPEED + p.vx, fz * SHELL_SPEED + p.vz, 'player', 1.4);
+  p.reload = 0.55; recoil = 1; flashT = 1;
+  sound(180, 0.18, 'square', 45, 0.12);
+  noise(0.25, 0.28, 1400);
+}
+
+function burst(x, z, y, mat, count, power, spread = 1) {
+  for (let i = 0; i < count; i++) {
+    const s = shards.find(s => !s.active);
+    if (!s) return;
+    const a = random() * Math.PI * 2, sp = power * (0.4 + random() * 0.8);
+    Object.assign(s, { active: true, x, z, y: y + random() * spread, vx: Math.cos(a) * sp, vz: Math.sin(a) * sp, vy: power * (0.5 + random()), rx: (random() - 0.5) * 12, ry: (random() - 0.5) * 12, life: 1.6 + random() * 1.2 });
+    s.mesh.material = mat;
+    s.mesh.scale.setScalar(power > 8 ? 1 + random() * 0.8 : 0.35);
+    s.mesh.visible = true;
+  }
+}
+function shockwave(x, z, size) {
+  const r = rings.find(r => !r.active) ?? rings[0];
+  Object.assign(r, { active: true, x, z, t: 0, size });
+  r.mesh.visible = true;
+}
+
+function hitEnemy(e) {
+  e.hp--;
+  if (e.hp > 0) {
+    e.hitT = 0.35;
+    burst(e.x, e.z, 1.5, sparkLine, 6, 6);
+    sound(900, 0.2, 'square', 250, 0.1);
+    noise(0.15, 0.25, 3000);
+    return;
+  }
+  destroyEnemy(e, true);
+}
+function destroyEnemy(e, scored) {
+  const line = e.type === 'seeker' ? dangerLine : enemyLine;
+  burst(e.x, e.z, 1, line, e.type === 'heavy' ? 22 : 14, 14, 1.5);
+  shockwave(e.x, e.z, e.def.r * 5);
+  scene.remove(e.mesh);
+  enemies = enemies.filter(x => x !== e);
+  const near = relative(e.x, e.z).dist;
+  noise(1.0, 0.45 * clamp(1.4 - near / 120, 0.3, 1), 700);
+  sound(110, 0.6, 'sawtooth', 35, 0.12);
+  shake = Math.max(shake, clamp(0.6 - near / 100, 0.1, 0.6));
+  if (!scored) return;
+  const pts = e.def.points * (1 + Math.floor((wave - 1) / 4) * 0.5);
+  score += pts; kills++;
+  message(`+${formatScore(pts)}`, 1.2);
+  sound(660, 0.1, 'triangle', 880, 0.08);
+  if (score >= nextLife && lives < 5) {
+    lives++; nextLife += 30000;
+    message('HULL REPAIRED', 2);
+    [523, 659, 784].forEach((f, i) => setTimeout(() => sound(f, 0.25, 'triangle', f, 0.08), i * 90));
+  }
+}
+
+function crack() {
+  const w = innerWidth, h = innerHeight, cx = w * (0.3 + Math.random() * 0.4), cy = h * (0.3 + Math.random() * 0.4);
+  let d = '';
+  for (let k = 0; k < 11; k++) {
+    let a = k / 11 * Math.PI * 2 + Math.random() * 0.4, x = cx, y = cy;
+    d += `M${x.toFixed(0)} ${y.toFixed(0)}`;
+    const steps = 4 + Math.floor(Math.random() * 4), len = Math.max(w, h) * (0.06 + Math.random() * 0.09);
+    for (let s = 0; s < steps; s++) {
+      a += (Math.random() - 0.5) * 0.7;
+      x += Math.cos(a) * len; y += Math.sin(a) * len;
+      d += ` L${x.toFixed(0)} ${y.toFixed(0)}`;
+      if (Math.random() < 0.3) d += ` M${x.toFixed(0)} ${y.toFixed(0)} L${(x + Math.cos(a + 1) * len * 0.6).toFixed(0)} ${(y + Math.sin(a + 1) * len * 0.6).toFixed(0)} M${x.toFixed(0)} ${y.toFixed(0)}`;
+    }
+  }
+  for (let r = 1; r <= 2; r++) {
+    const rad = 30 * r + Math.random() * 20;
+    d += ` M${(cx + rad).toFixed(0)} ${cy.toFixed(0)}`;
+    for (let i = 1; i <= 9; i++) { const a = i / 9 * Math.PI * 2; d += ` L${(cx + Math.cos(a) * rad * (0.8 + Math.random() * 0.4)).toFixed(0)} ${(cy + Math.sin(a) * rad * (0.8 + Math.random() * 0.4)).toFixed(0)}`; }
+  }
+  const svg = $('crack');
+  svg.setAttribute('viewBox', `0 0 ${w} ${h}`);
+  svg.innerHTML += `<path d="${d}"/>`;
+  crackT = 1;
+}
+
+function hitPlayer() {
+  if (p.invuln > 0 || state !== 'playing') return;
+  lives--;
+  p.invuln = 2.5;
+  shake = 1.1;
+  crack();
+  noise(1.2, 0.55, 450);
+  sound(70, 0.8, 'sawtooth', 30, 0.18);
+  for (const s of shells) if (s.owner === 'enemy') { s.active = false; s.mesh.visible = false; }
+  for (const e of enemies) e.fireCd = Math.max(e.fireCd, 2.5);
+  if (lives <= 0) {
+    deathT = 0.001;
+    return endRound(false, { title: 'TANK DESTROYED', detail: `Reached wave ${wave} · ${kills} kill${kills === 1 ? '' : 's'} · ${formatScore(score)} points` });
+  }
+  message('HULL BREACHED', 2);
+}
+
+function spawnEnemy(type) {
+  const def = TYPES[type];
+  let x = 0, z = 0;
+  for (let tries = 0; tries < 40; tries++) {
+    const a = random() * Math.PI * 2, d = 105 + random() * 35;
+    x = wrap(p.x + Math.cos(a) * d); z = wrap(p.z + Math.sin(a) * d);
+    if (!blocked(x, z, 5, null)) break;
+  }
+  const dx = wrap(p.x - x), dz = wrap(p.z - z);
+  const e = {
+    type, def, x, z, h: Math.atan2(-dx, -dz) + (random() - 0.5) * 0.8, hp: def.hp,
+    fireCd: (wave === 1 ? 6 : 3.5) + random() * 2, mode: 'hunt', modeT: 0, evadeDir: 1, stuck: 0, hitT: 0, burst: 0,
+    flank: (random() < 0.5 ? -1 : 1) * (0.3 + random() * 0.5), phase: random() * 6,
+    lead: Math.min(0.9, (wave - 1) * 0.18), fireMul: Math.max(0.55, 1 - (wave - 1) * 0.06), speedMul: Math.min(1.4, 1 + (wave - 1) * 0.05),
+  };
+  e.mesh = makeModel(MODELS[type], type === 'seeker' ? dangerLine : enemyLine);
+  e.mesh.scale.setScalar(def.scale);
+  if (type === 'heavy') e.mesh.userData.spinner.position.set(0.55, 3.2, 0.8);
+  scene.add(e.mesh);
+  enemies.push(e);
+  sound(type === 'seeker' ? 1320 : 990, 0.25, 'sine', type === 'seeker' ? 1760 : 990, 0.06);
+}
+
+function enemyFire(e) {
+  const fx = -Math.sin(e.h), fz = -Math.cos(e.h);
+  spawnShell(wrap(e.x + fx * 3.6), wrap(e.z + fz * 3.6), fx * ENEMY_SHELL_SPEED, fz * ENEMY_SHELL_SPEED, 'enemy', 2.3);
+  const dist = relative(e.x, e.z).dist;
+  noise(0.35, 0.3 * clamp(1.2 - dist / 140, 0.25, 1), 700);
+  sound(140, 0.2, 'square', 60, 0.05);
+}
+
+function updateEnemies(dt) {
+  for (const e of [...enemies]) {
+    const d = e.def;
+    const dx = wrap(p.x - e.x), dz = wrap(p.z - e.z), dist = Math.hypot(dx, dz);
+    const bearing = Math.atan2(-dx, -dz);
+    e.fireCd -= dt; e.hitT -= dt;
+    let desired, throttle = 1;
+    if (e.type === 'seeker') {
+      desired = bearing + Math.sin(time * 2.6 + e.phase) * 0.7 * Math.min(1, dist / 50);
+      if (dist < 3.4) { destroyEnemy(e, false); hitPlayer(); continue; }
+    } else {
+      const t = dist / ENEMY_SHELL_SPEED;
+      const aim = Math.atan2(-(dx + p.vx * t * e.lead), -(dz + p.vz * t * e.lead));
+      if (e.mode === 'evade') {
+        desired = bearing + e.evadeDir * 1.7;
+        e.modeT -= dt;
+        if (e.modeT <= 0) e.mode = 'hunt';
+      } else if (dist < 95 && e.fireCd < 1.4) { desired = aim; throttle = 0.35; }
+      else desired = bearing + e.flank * clamp((dist - 30) / 60, 0, 1);
+      if (dist < 16) throttle = -0.6;
+      if (e.burst > 0 && e.fireCd <= 0) { e.burst--; enemyFire(e); e.fireCd = d.fire * e.fireMul * (0.8 + random() * 0.4); }
+      else if (e.mode !== 'evade' && dist < 100 && e.fireCd <= 0 && Math.abs(angleDiff(aim, e.h)) < 0.07 && los(e.x, e.z, p.x, p.z)) {
+        enemyFire(e);
+        if (e.type === 'heavy' && wave >= 6) { e.burst = 1; e.fireCd = 0.4; }
+        else e.fireCd = d.fire * e.fireMul * (0.8 + random() * 0.4);
+        if (random() < 0.45) { e.mode = 'evade'; e.modeT = 1.2 + random(); e.evadeDir = random() < 0.5 ? -1 : 1; }
+      }
+    }
+    const s = Math.sin(e.h), c = Math.cos(e.h), fx = -s, fz = -c;
+    if (e.type !== 'seeker') {
+      for (const o of obstacles) {
+        const ox = wrap(o.x - e.x), oz = wrap(o.z - e.z), fwd = ox * fx + oz * fz;
+        if (fwd > 0 && fwd < o.r + 10) {
+          const right = ox * c - oz * s;
+          if (Math.abs(right) < o.r + 3) { desired = e.h + (right > 0 ? 1.2 : -1.2); throttle = Math.min(throttle, 0.5); }
+        }
+      }
+    }
+    const diff = angleDiff(desired, e.h);
+    e.h += clamp(diff, -d.turn * dt, d.turn * dt);
+    const sp = d.speed * throttle * (Math.abs(diff) > 1.2 ? 0.4 : 1) * e.speedMul;
+    const nx = e.x + fx * sp * dt, nz = e.z + fz * sp * dt;
+    if (e.type === 'seeker') {
+      if (blockedByObstacle(nx, nz, 1)) { destroyEnemy(e, false); message('SEEKER CRASHED', 1.5); continue; }
+      e.x = wrap(nx); e.z = wrap(nz);
+    } else if (!blocked(nx, nz, d.r * 0.8, e)) { e.x = wrap(nx); e.z = wrap(nz); e.stuck = 0; }
+    else if ((e.stuck += dt) > 0.5) { e.mode = 'evade'; e.modeT = 1.5; e.evadeDir = random() < 0.5 ? -1 : 1; e.stuck = 0; }
+  }
+}
+
+function updateShells(dt) {
+  for (const s of shells) {
+    if (!s.active) continue;
+    s.x = wrap(s.x + s.vx * dt); s.z = wrap(s.z + s.vz * dt);
+    s.life -= dt;
+    let done = s.life <= 0;
+    const o = !done && blockedByObstacle(s.x, s.z, 0.2);
+    if (o) {
+      done = true;
+      burst(s.x, s.z, 1.2, sparkLine, 5, 5, 0.5);
+      if (relative(s.x, s.z).dist < 120) noise(0.12, 0.15, 2500);
+    } else if (!done && s.owner === 'player') {
+      for (const e of enemies) {
+        const dx = wrap(e.x - s.x), dz = wrap(e.z - s.z);
+        if (dx * dx + dz * dz < e.def.r * e.def.r) { hitEnemy(e); done = true; break; }
+      }
+    } else if (!done) {
+      const dx = wrap(p.x - s.x), dz = wrap(p.z - s.z);
+      if (dx * dx + dz * dz < 4.4 && p.invuln <= 0) { hitPlayer(); done = true; }
+    }
+    if (done) { s.active = false; s.mesh.visible = false; }
+  }
+}
+
+function makeWave(n) {
+  const list = [];
+  for (let i = 0; i < 1 + n; i++) list.push(n >= 5 && i % 4 === 3 ? 'heavy' : n >= 3 && i % 3 === 1 ? 'raider' : 'tank');
+  if (n >= 4) for (let i = 0; i < Math.floor((n - 2) / 2); i++) list.splice(1 + Math.floor(random() * list.length), 0, 'seeker');
+  return list;
+}
+
+function updateWaves(dt) {
+  if (waveBreak > 0) {
+    waveBreak -= dt;
+    if (waveBreak <= 0) {
+      wave++;
+      queue = makeWave(wave);
+      message(`WAVE ${wave}`, 2.2);
+      [392, 523, 659].forEach((f, i) => setTimeout(() => sound(f, 0.3, 'triangle', f, 0.07), i * 110));
+      spawnTimer = 1;
+    }
+    return;
+  }
+  spawnTimer -= dt;
+  const cap = Math.min(2 + Math.floor(wave / 3), 5);
+  if (queue.length && enemies.length < cap && spawnTimer <= 0) { spawnEnemy(queue.shift()); spawnTimer = 2.5; }
+  if (!queue.length && !enemies.length) {
+    const bonus = 500 * wave;
+    score += bonus;
+    message(`WAVE ${wave} CLEARED  +${formatScore(bonus)}`, 3);
+    [523, 659, 784, 1047].forEach((f, i) => setTimeout(() => sound(f, 0.35, 'triangle', f, 0.08), i * 100));
+    waveBreak = 3.5;
+  }
+}
+
+function update(dt) {
+  time += dt;
+  const turn = (isHeld('left') ? 1 : 0) - (isHeld('right') ? 1 : 0);
+  const thrust = (isHeld('up') ? 1 : 0) - (isHeld('down') ? 1 : 0);
+  p.turnVel = damp(p.turnVel, turn * 1.45, 10, dt);
+  p.h += p.turnVel * dt;
+  p.speed = damp(p.speed, thrust > 0 ? 16 : thrust < 0 ? -9 : 0, 3.5, dt);
+  const fx = -Math.sin(p.h), fz = -Math.cos(p.h);
+  const nx = p.x + fx * p.speed * dt, nz = p.z + fz * p.speed * dt;
+  if (blocked(nx, nz, 1.8, p)) {
+    if (!p.bumped && Math.abs(p.speed) > 2) { noise(0.3, 0.35, 260); shake = 0.35; }
+    p.bumped = true; p.speed = 0;
+  } else { p.bumped = false; p.x = wrap(nx); p.z = wrap(nz); }
+  p.vx = fx * p.speed; p.vz = fz * p.speed;
+  p.reload -= dt; p.invuln -= dt;
+  if ((wasPressed('action') || wasClicked(0)) && p.reload <= 0) fire();
+  updateShells(dt);
+  updateEnemies(dt);
+  if (state === 'playing') updateWaves(dt);
+}
+
+function place(obj, x, z, y = 0) { obj.position.set(p.x + wrap(x - p.x), y, p.z + wrap(z - p.z)); }
+
+function drawRadar(halfFov) {
+  const S = radar.width, R = S / 2, inner = R - 10;
+  const line = '#' + GREEN.getHexString(), dim = '#' + DIM.getHexString(), bright = '#' + BRIGHT.getHexString(), danger = '#' + DANGER.getHexString();
+  rctx.clearRect(0, 0, S, S);
+  rctx.save();
+  rctx.translate(R, R);
+  rctx.lineWidth = 2;
+  rctx.strokeStyle = dim;
+  rctx.beginPath(); rctx.arc(0, 0, inner, 0, Math.PI * 2); rctx.stroke();
+  rctx.beginPath(); rctx.arc(0, 0, inner / 2, 0, Math.PI * 2); rctx.stroke();
+  rctx.beginPath();
+  rctx.moveTo(0, 0); rctx.lineTo(Math.sin(halfFov) * inner, -Math.cos(halfFov) * inner);
+  rctx.moveTo(0, 0); rctx.lineTo(-Math.sin(halfFov) * inner, -Math.cos(halfFov) * inner);
+  rctx.stroke();
+  for (let i = 0; i < 14; i++) {
+    rctx.globalAlpha = (1 - i / 14) * 0.6;
+    rctx.strokeStyle = line;
+    rctx.beginPath(); rctx.moveTo(0, 0);
+    const a = sweep - i * 0.05;
+    rctx.lineTo(Math.sin(a) * inner, -Math.cos(a) * inner); rctx.stroke();
+  }
+  rctx.globalAlpha = 1;
+  for (const e of enemies) {
+    const r = relative(e.x, e.z);
+    if (r.dist > RADAR_RANGE) continue;
+    const bx = r.right / RADAR_RANGE * inner, by = -r.fwd / RADAR_RANGE * inner;
+    const age = ((sweep - Math.atan2(bx, -by)) % (Math.PI * 2) + Math.PI * 2) % (Math.PI * 2);
+    rctx.globalAlpha = 0.35 + 0.65 * (1 - age / (Math.PI * 2));
+    rctx.fillStyle = e.type === 'seeker' ? danger : bright;
+    rctx.beginPath(); rctx.arc(bx, by, e.type === 'heavy' ? 7 : 5.5, 0, Math.PI * 2); rctx.fill();
+  }
+  rctx.globalAlpha = 1;
+  rctx.fillStyle = bright;
+  rctx.beginPath(); rctx.moveTo(0, -7); rctx.lineTo(5, 5); rctx.lineTo(-5, 5); rctx.closePath(); rctx.fill();
+  rctx.restore();
+}
+
+function draw(dt) {
+  const live = state !== 'paused' && state !== 'help';
+  if (state === 'title') p.h += dt * 0.12;
+  if (live) {
+    recoil = damp(recoil, 0, 9, dt);
+    flashT = Math.max(0, flashT - dt * 5);
+    crackT = state === 'playing' ? Math.max(0, crackT - dt * 0.35) : crackT;
+    msgT -= dt;
+    if (deathT > 0) deathT += dt;
+  }
+  const moving = Math.abs(p.speed) / 16;
+  const bob = Math.sin(performance.now() / 70) * 0.025 * moving;
+  const sink = deathT > 0 ? Math.min(1, deathT * 0.8) : 0;
+  camera.position.set(p.x, 2.3 + bob - sink * 1.1, p.z);
+  camera.rotation.set(recoil * 0.035 - sink * 0.12, p.h, sink * 0.22 + p.turnVel * -0.015);
+
+  for (const o of obstacles) place(o.mesh, o.x, o.z);
+  for (const e of enemies) {
+    const hover = e.type === 'seeker' ? 1.6 + Math.sin(time * 5 + e.phase) * 0.3 : 0;
+    place(e.mesh, e.x, e.z, hover);
+    e.mesh.rotation.y = e.h;
+    e.mesh.visible = !(e.hitT > 0 && Math.floor(performance.now() / 40) % 2);
+    const sp = e.mesh.userData.spinner;
+    if (live) { if (e.type === 'seeker') sp.rotation.z += dt * 6; else if (e.type === 'heavy') sp.rotation.y += dt * 3; }
+  }
+  for (const s of shells) if (s.active) place(s.mesh, s.x, s.z, s.owner === 'player' ? 1.5 : 1.8);
+  if (live) {
+    for (const s of shards) {
+      if (!s.active) continue;
+      s.vy -= 22 * dt;
+      s.x += s.vx * dt; s.z += s.vz * dt; s.y += s.vy * dt;
+      if (s.y < 0.1) { s.y = 0.1; s.vy *= -0.35; s.vx *= 0.6; s.vz *= 0.6; s.rx *= 0.5; s.ry *= 0.5; }
+      s.mesh.rotation.x += s.rx * dt; s.mesh.rotation.y += s.ry * dt;
+      if ((s.life -= dt) <= 0) { s.active = false; s.mesh.visible = false; }
+    }
+    for (const r of rings) {
+      if (!r.active) continue;
+      r.t += dt;
+      r.mesh.scale.setScalar(1 + r.t * r.size * 1.6);
+      r.mesh.material.opacity = Math.max(0, 1 - r.t / 0.7);
+      if (r.t > 0.7) { r.active = false; r.mesh.visible = false; }
+    }
+  }
+  for (const s of shards) if (s.active) place(s.mesh, s.x, s.z, s.y);
+  for (const r of rings) if (r.active) place(r.mesh, r.x, r.z, 0.3);
+
+  const pos = pebbles.geometry.attributes.position.array;
+  for (let i = 0; i < pebbleX.length; i++) {
+    pos[i * 3] = p.x + wrap(pebbleX[i] - p.x); pos[i * 3 + 1] = 0.02; pos[i * 3 + 2] = p.z + wrap(pebbleZ[i] - p.z);
+  }
+  pebbles.geometry.attributes.position.needsUpdate = true;
+  mountains.position.set(p.x, 0, p.z);
+  planet.position.set(p.x - 300, 150, p.z - 380);
+  planet.rotation.y += dt * 0.02;
+
+  // HUD
+  const halfFov = Math.atan(Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) * camera.aspect);
+  if (live) sweep += dt * Math.PI;
+  drawRadar(halfFov);
+  let locked = false, nearest = null;
+  for (const e of enemies) {
+    const r = relative(e.x, e.z);
+    if (r.fwd > 0 && r.fwd < 150 && Math.abs(r.right) < e.def.r) locked = true;
+    if (!nearest || r.dist < nearest.dist) nearest = r;
+  }
+  $('reticle').classList.toggle('lock', locked && state === 'playing');
+  let status = '';
+  if (state === 'playing' && nearest && nearest.dist < 130) {
+    const a = Math.atan2(nearest.right, nearest.fwd);
+    if (Math.abs(a) > halfFov * 0.9) {
+      const clock = ((Math.round(a / (Math.PI / 6)) % 12) + 12) % 12 || 12;
+      status = `HOSTILE AT ${clock} O'CLOCK · ${Math.round(nearest.dist)}m`;
+    }
+  }
+  $('status').textContent = status;
+  $('status').classList.toggle('near', !!status && nearest.dist < 50);
+  $('msg').style.opacity = clamp(msgT * 2, 0, 1);
+  $('crack').style.opacity = crackT > 0 ? 0.25 + crackT * 0.75 : 0;
+  if (crackT <= 0 && state === 'playing') $('crack').innerHTML = '';
+  $('flash').style.opacity = flashT * 0.18;
+  $('wave').textContent = Math.max(1, wave);
+  $('hull').innerHTML = '<i></i>'.repeat(Math.max(0, lives));
+  $('hud').classList.toggle('hurt', p.invuln > 0 && Math.floor(performance.now() / 120) % 2 === 0);
+}
+
+// =============================================================================
+// THE FRAME, PART TWO: screens, rounds and the loop. Keep it.
+// =============================================================================
+$('best').textContent = best === null ? '—' : formatScore(best);
+
+function show(next) {
+  state = next;
+  for (const id of ['title', 'paused', 'over', 'help']) $(id).classList.toggle('show', id === next || (id === 'over' && next === 'won'));
+}
+
+function startRound() {
+  reset();
+  _stepPressed.clear();               // the key that started the round is not its first move
+  _stepClicks.clear();
+  show('playing');
+  sound(440, 0.12, 'square', 880);
+}
+
+function endRound(won, { title, detail } = {}) {
+  if (state !== 'playing') return;
+  // A first round that scored nothing sets no best worth cheering.
+  const isBest = BEST_IS === 'lower' ? won && (best === null || score < best) : score > (best ?? 0);
+  if (isBest) { best = score; saved.set('best', best); $('best').textContent = formatScore(best); }
+  $('over-title').textContent = title ?? (won ? 'YOU WIN' : 'GAME OVER');
+  $('over-detail').textContent = detail ?? `Score ${formatScore(score)}`;
+  $('over-best').textContent = isBest ? 'New best!' : '';
+  show(won ? 'won' : 'over');
+}
+
+for (const line of document.querySelectorAll('.leave')) line.hidden = history.length <= 1;
+
+// The loop: keys → fixed-step simulation → draw → render. Game rules never run in draw.
+const STEP = 1 / 120, _clock = new THREE.Clock();
+let _accumulator = 0;
+
+function frame() {
+  const dt = Math.min(_clock.getDelta(), 0.1);       // a hidden window must not leap ahead
+
+  if (wasPressed('mute')) { _muted = !_muted; saved.set('muted', _muted); }
+  if (state === 'help') {
+    if (_pressed.size) show(_helpFrom);
+  } else if (wasPressed('help') && state !== 'playing') {
+    _helpFrom = state;
+    show('help');
+  } else if ((state === 'title' || state === 'over' || state === 'won') && wasPressed('pause') && history.length > 1) {
+    history.back();                                      // back to Game Vibes, which opened the game
+  } else if (state === 'title' || state === 'over' || state === 'won') {
+    const kept = typeof screenInput === 'function' && [..._pressed].some(code => screenInput(code));
+    if (!kept && (wasPressed('action') || wasClicked(0))) startRound();
+  } else if (state === 'paused') {
+    if (wasPressed('pause')) show('playing');
+    else if (wasPressed('leave') && history.length > 1) history.back();   // back to Game Vibes, mid-round
+  } else if (wasPressed('pause')) {
+    show('paused');
+  } else {
+    _accumulator += dt;
+    for (let steps = 0; _accumulator >= STEP && steps < 12 && state === 'playing'; steps++) {
+      _inStep = true;
+      update(STEP);
+      _inStep = false;
+      _stepPressed.clear();
+      _stepClicks.clear();
+      _accumulator -= STEP;
+    }
+  }
+  if (state !== 'playing') { _accumulator = 0; _stepPressed.clear(); _stepClicks.clear(); }
+  _pressed.clear();
+  _clicks.clear();
+
+  if (typeof draw === 'function') draw(dt, _accumulator / STEP);
+  $('score').textContent = formatScore(score);
+  shake = Math.max(0, shake - dt);
+  const shakeX = (Math.random() - 0.5) * shake, shakeY = (Math.random() - 0.5) * shake;
+  camera.position.x += shakeX;
+  camera.position.y += shakeY;
+  if (composer) composer.render(); else renderer.render(scene, camera);
+  camera.position.x -= shakeX;
+  camera.position.y -= shakeY;
+}
+
+build();
+if (typeof resized === 'function') resized();
+reset();
+renderer.setAnimationLoop(frame);
+</script>
+</body>
+</html>
